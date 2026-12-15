@@ -1,14 +1,14 @@
 # Teach Us to Pray
 
-A free web app that teaches people to pray in their own words, following the pattern Jesus gave in the Lord's Prayer (Matthew 6:5-15, Luke 11:1-4). It also helps a believer guide someone who is turning to Jesus to pray in their own words ("Share Jesus"), and lets anyone read and study the whole World English Bible ("Bible study").
+A free web app that teaches people to pray in their own words, following the pattern Jesus gave in the Lord's Prayer (Matthew 6:5-15, Luke 11:1-4). It also helps a believer guide someone who is turning to Jesus to pray in their own words ("Share Jesus"), and lets anyone read and study the World English Bible, with the Apocrypha on its own shelf ("Bible study"), and listen to it read aloud ("Listen").
 
 It exists only to serve the ministry of Jesus. There is no profit, no ads, no tracking, no donations and no accounts.
 
 ## Rules that do not change
 
-- **Free to run forever.** Static files only: no server, no database, no AI, no paid service.
+- **Free to run forever.** Static files only: no server, no database, no AI in the app, no paid service. (Listen's recordings were made ahead of time by a text-to-speech model and are served as plain audio files; see below.)
 - **Faithful to the text.** All teaching shown is Scripture, quoted exactly with its reference. Nothing is paraphrased. The only words of ours are the step names, the questions, the short "Think about" lists under them, the reminder to pray out loud, the button labels and the About page.
-- **Private.** The app never sends anything about the person. What a person writes leaves their device only if they choose Copy, Share, Save as a file or Print. No cookies, no analytics, no outside scripts, fonts or addresses. The only downloads are the app's own files, including each book of the Bible when it is first opened; the host can see which files are requested, as with any website.
+- **Private.** The app never sends anything about the person. What a person writes leaves their device only if they choose Copy, Share, Save as a file or Print. No cookies, no analytics, no outside scripts, fonts or addresses. The only downloads are the app's own files, including each book of the Bible when it is first opened and Listen's recordings when they are played or kept; the host can see which files are requested, as with any website.
 - **The app never writes a prayer.** Every text box starts empty and is filled only by the person.
 - **The order is fixed.** The seven steps follow Matthew 6:9-13: the Father, his name, his kingdom and will, and only then our own requests.
 - **Public-domain Scripture only.** Never add ESV, NIV, NLT, NASB or other copyrighted text.
@@ -93,9 +93,32 @@ The app is plain files, so any static host works. For GitHub Pages:
 - Pray by myself: text is kept for the visit in `sessionStorage` (erased when the tab closes), and in `localStorage` only if the person switches on "Keep my draft on this device". "Erase my words" removes both.
 - Share Jesus: text is held in memory only and never stored.
 - Bible study: the last chapter read and the translators' notes setting are in `localStorage`; books opened are in Cache Storage.
-- Listen: speech uses the browser's speechSynthesis with voices the device reports as stored on it (`localService`), never online, Google or Android network voices. Its settings and the place where listening stopped are in `localStorage`. The spoken book names and chapter announcements are in `lang/en.json` under `listen`.
+- Listen: the recorded voice is fetched from the same site (`/audio-ot1/`, `/audio-ot2/`, `/audio-nt/`, `/audio-ap/`) with no account or personal details; recordings kept for offline use are in Cache Storage (`teach-us-to-pray-audio-am_michael`). The device voice uses the browser's speechSynthesis with voices the device reports as stored on it (`localService`), never online, Google or Android network voices. Its settings, the place where listening stopped and the time kept recordings were last checked for corrections are in `localStorage`. The spoken book names and chapter announcements are in `lang/en.json` under `listen`.
+- Report a problem with this recording: a plain link to a new GitHub issue on this repository, filled in with chapter and verse only. Nothing is sent unless the person submits it on GitHub, which needs a GitHub account.
 - Spell-check is switched off on the text boxes, because some browsers send text to an online service to check it.
+
+## Recordings for Listen
+
+Every chapter has a pre-made recording, one `.m4a` file (AAC, 32 kbps) plus a JSON file with the time each verse starts and a hash of the words it was made from. The app plays a recording only if that hash matches the text on screen; otherwise it reads the chapter with the device's voice. The recordings live in four repositories in this organisation, served from the same site as the app:
+
+| Repository | Contents |
+|---|---|
+| `learntopray/audio-ot1` | Genesis to 2 Kings |
+| `learntopray/audio-ot2` | 1 Chronicles to Malachi |
+| `learntopray/audio-nt` | Matthew to Revelation, and the end-of-shelf line |
+| `learntopray/audio-ap` | The Apocrypha, and its end-of-shelf line |
+
+Each has `index.json` with every file's size and version (the start of its SHA-256), and each chapter JSON carries its recording's version (`audio`). The app asks for `BOOK/ch.m4a?v=<version>`, so a corrected recording replaces any kept copy on devices.
+
+How they were made: the text is the same WEB text the app shows, turned into speech offline with Kokoro-82M (`hexgrad/Kokoro-82M`, revision `f3ff3571791e39611d31c381e3a41a3af07b4987`), voice `am_michael` (file `voices/am_michael.pt`, SHA-256 starting `9a443b79`, as listed in the model's `VOICES.md`), with the `kokoro` 0.9.4 and `misaki` 0.9.4 Python packages. Some names and rare words have a fixed pronunciation. Each verse was checked with speech-recognition software, and verses that failed were remade. The build scripts are not part of this repository.
+
+### Licences
+
+- **Kokoro-82M and the `am_michael` voice:** Apache License 2.0. The voice files are part of the `hexgrad/Kokoro-82M` model repository, which declares `license: apache-2.0` for the whole repository, and no separate licence or restriction is given for `am_michael` in `VOICES.md`. The repository has no NOTICE file. The model card says Kokoro was trained only on permissive or non-copyrighted audio. It credits two CC BY datasets (Koniwa, CC BY 3.0; SIWIS, CC BY 4.0) used in training. Neither is listed against `am_michael`, which has no CC BY marking.
+- **`kokoro` and `misaki` packages:** Apache License 2.0.
+- **espeak-ng (through `phonemizer-fork`):** GPL-3.0-or-later. It was used only on the build machine as a fallback for words with no pronunciation, and is not distributed.
+- **The recordings:** this app does not redistribute the model or the voice file, only audio made with them from public-domain text. The About page credits Kokoro-82M and its licence. Checked against the model repository on 14 December 2026. This is a summary, not legal advice.
 
 ## License
 
-Code: MIT, see `LICENSE`. Scripture text: public domain.
+Code: MIT, see `LICENSE`. Scripture text: public domain. Listen's recordings: made with Kokoro-82M (Apache License 2.0), see "Recordings for Listen" above.
