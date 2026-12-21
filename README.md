@@ -94,6 +94,7 @@ The app is plain files, so any static host works. For GitHub Pages:
 - Share Jesus: text is held in memory only and never stored.
 - Bible study: the last chapter read and the translators' notes setting are in `localStorage`; books opened are in Cache Storage.
 - Listen: the recorded voice is fetched from the same site (`/audio-ot1/`, `/audio-ot2/`, `/audio-nt/`, `/audio-ap/`) with no account or personal details; recordings kept for offline use are in Cache Storage (`teach-us-to-pray-audio-am_michael`). The device voice uses the browser's speechSynthesis with voices the device reports as stored on it (`localService`), never online, Google or Android network voices. Its settings, the place where listening stopped and the time kept recordings were last checked for corrections are in `localStorage`. The spoken book names and chapter announcements are in `lang/en.json` under `listen`.
+- Background music (off by default): fetched from the same site (`/audio-music/`) only when the person turns it on, and played only under the recorded voice. It is kept with the recordings in the same Cache Storage, and its index is in `localStorage` for use offline. Its settings (on or off, volume, next track) are in the Listen settings in `localStorage`.
 - Report a problem with this recording: a plain link to a new GitHub issue on this repository, filled in with chapter and verse only. Nothing is sent unless the person submits it on GitHub, which needs a GitHub account.
 - Spell-check is switched off on the text boxes, because some browsers send text to an online service to check it.
 
@@ -119,6 +120,12 @@ How they were made: the text is the same WEB text the app shows, turned into spe
 - **espeak-ng (through `phonemizer-fork`):** GPL-3.0-or-later. It was used only on the build machine as a fallback for words with no pronunciation, and is not distributed.
 - **The recordings:** this app does not redistribute the model or the voice file, only audio made with them from public-domain text. The About page credits Kokoro-82M and its licence. Checked against the model repository on 14 December 2026. This is a summary, not legal advice.
 
+## Background music for Listen
+
+`learntopray/audio-music` holds six music loops (`m1.m4a` to `m6.m4a`) and `index.json` with each file's size, version and loop points. The app asks for `mN.m4a?v=<version>`.
+
+Music © Teach Us to Pray. All rights reserved. This music may be used only within the Teach Us to Pray app. Credit: Teach Us to Pray. It is not covered by the MIT licence of the app's code.
+
 ## License
 
-Code: MIT, see `LICENSE`. Scripture text: public domain. Listen's recordings: made with Kokoro-82M (Apache License 2.0), see "Recordings for Listen" above.
+Code: MIT, see `LICENSE`. Scripture text: public domain. Listen's recordings: made with Kokoro-82M (Apache License 2.0), see "Recordings for Listen" above. Background music: © Teach Us to Pray, all rights reserved, not covered by the MIT licence; see "Background music for Listen" above.
