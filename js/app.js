@@ -2682,6 +2682,16 @@
       const t = target();
       if (t !== aim) { aim = t; ramp(cur.gain, t, gap !== wasGap ? 1.5 : 0.8); }
     }
+    // "Next music track": crossfade to the next track now, or, while nothing plays, begin with it next time.
+    function skip() {
+      if (!available()) return;
+      if (on && cur && ctx && ctx.state === 'running') { next(3); return; }
+      if (cur && ctx) fadeOut(cur, 0.3);
+      cur = null;
+      held = null;
+      aim = -1;
+      if (on) follow(true, gap);
+    }
     function level() {
       if (!cur || !on || held) return;
       aim = target();
@@ -2706,7 +2716,7 @@
       state: ctx ? ctx.state : 'none', time: ctx ? ctx.currentTime : 0,
       track: cur ? cur.name : '', pos: cur && ctx ? where(cur, ctx.currentTime) : -1, held,
     });
-    return { available, unlock, follow, level, rest, wake, prime: index, probe };
+    return { available, unlock, follow, level, skip, rest, wake, prime: index, probe };
   })();
 
   // The engine the player uses: the recorded voice when this chapter has a recording of the
@@ -3157,7 +3167,8 @@
       },
       onchange: () => saveListen(),
     });
-    PL.musicLevelPart = h('div', { class: 'player-music-level', hidden: !LS.music }, label('listen-music-level', LN().musicVolume), h('div', { class: 'range-row' }, levelRange, levelOut));
+    const skipBtn = h('button', { type: 'button', class: 'btn player-music-skip', onclick: () => { engine.unlock(); MusicBed.skip(); } }, LN().musicSkip);
+    PL.musicLevelPart = h('div', { class: 'player-music-level', hidden: !LS.music }, label('listen-music-level', LN().musicVolume), h('div', { class: 'range-row' }, levelRange, levelOut), skipBtn);
     PL.musicPart = h('div', { class: 'player-music', hidden: true },
       h('label', { class: 'check', for: 'listen-music' }, musicBox, h('span', null, LN().music)), PL.musicLevelPart);
     let wakePart = null;
