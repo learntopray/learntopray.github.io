@@ -2469,20 +2469,30 @@
     const RISE = 1.585; // +4 dB between chapters
     const MIN_PLAY = 300; // seconds a track plays before a chapter gap moves on to the next
     const INDEX_KEY = 'teach-us-to-pray-music-index'; // the music's index.json, for use with no connection
+    const SEAT = 0.25; // seconds: handing the music to a fresh source at the same place
     const available = () => !!AC && RecordedEngine.available();
     const dir = () => RecordedEngine.folder('music');
     let ctx = null;
-    let cur = null; // { src, gain, name }
-    let since = 0; // engine time the current track started (the engine clock stops while it sleeps)
+    let cur = null; // { src, gain, name, buf, pad, loop, t0, off0 }: the track playing, and where it began
+    let held = null; // { name, pos, played }: where the music was when the sound engine stopped
+    let heldAt = 0; // when it stopped (performance.now)
+    let played = 0; // seconds the current track played before `since`
+    let since = 0; // engine time from which the current track has played since then
     let on = false;
     let gap = false;
     let aim = -1; // the level the current track is fading to
     let loading = '';
     let sleepy = 0;
+    let stuck = 0;
     const buffers = new Map(); // file name -> Promise of its decoded audio (at most two kept)
     function context() {
       if (ctx || !AC) return ctx;
       try { ctx = new AC({ sampleRate: 24000 }); } catch (e) { try { ctx = new AC(); } catch (e2) { ctx = null; } }
+      if (ctx) {
+        const c = ctx;
+        let was = c.state;
+        c.onstatechange = () => { const now = c.state; if (c === ctx && now !== was) changed(was, now); was = now; };
+      }
       return ctx;
     }
     async function index() {
@@ -2516,15 +2526,38 @@
       return buffers.get(name);
     }
     const target = () => (on ? (Math.max(0, Math.min(100, LS.musicLevel)) / 100) * (gap ? RISE : 1) : 0);
+    // Where in its file a track is at engine time t. The music keeps its own count of this, so it
+    // never depends on the phone keeping a source's place (an iPhone can start one over when the
+    // screen locks): the music is only ever carried on from here, never started again from the top.
+    const wrap = (track, x) => track.pad + ((((x - track.pad) % track.loop) + track.loop) % track.loop);
+    const where = (track, t) => wrap(track, track.off0 + Math.max(0, t - track.t0));
     function ramp(gain, value, seconds) {
       const t = ctx.currentTime;
       gain.gain.cancelScheduledValues(t);
       gain.gain.setValueAtTime(gain.gain.value, t);
       gain.gain.linearRampToValueAtTime(value, t + Math.max(seconds, 0.02));
     }
+    function end(track, at) {
+      track.src.onended = () => { try { track.src.disconnect(); track.gain.disconnect(); } catch (e) { /* gone */ } };
+      try { track.src.stop(at); } catch (e) { /* already stopped */ }
+    }
     function fadeOut(track, seconds) {
       ramp(track.gain, 0, seconds);
-      setTimeout(() => { try { track.src.stop(); } catch (e) { /* already stopped */ } track.src.disconnect(); }, (seconds + 0.3) * 1000);
+      end(track, ctx.currentTime + seconds + 0.05);
+    }
+    // A source for a track, playing from `off` in its file at engine time `when`, silent at first.
+    function begin(t, when, off) {
+      const src = ctx.createBufferSource();
+      src.buffer = t.buf;
+      src.loop = true;
+      src.loopStart = t.pad;
+      src.loopEnd = t.pad + t.loop;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(when, off);
+      return { src, gain, name: t.name, buf: t.buf, pad: t.pad, loop: t.loop, t0: when, off0: off };
     }
     // Start the next track, crossfading from the one playing.
     async function next(fade) {
@@ -2541,25 +2574,89 @@
         const buf = await load(name, j.v && j.v[name]);
         if (!on || !ctx) return;
         const [pad, loop] = j.loops[name];
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.loopStart = pad;
-        src.loopEnd = pad + loop;
-        const gain = ctx.createGain();
-        gain.gain.value = 0;
-        src.connect(gain);
-        gain.connect(ctx.destination);
-        src.start(0, pad);
         const old = cur;
-        cur = { src, gain, name };
+        cur = begin({ name, buf, pad, loop }, ctx.currentTime, pad);
+        held = null;
+        played = 0;
         since = ctx.currentTime;
         LS.musicNext = (i + 1) % list.length;
         saveListen();
         aim = target();
-        ramp(gain, aim, fade);
+        ramp(cur.gain, aim, fade);
         if (old) fadeOut(old, fade);
       } catch (e) { /* no music this time; the voice is not affected */ } finally { loading = ''; }
+    }
+    // Hand the music to a fresh source at the place it has reached (or was held at): seamless when
+    // the old source kept its place, and a short blend back to the right place when it did not.
+    function seat(fade) {
+      if (!cur || !ctx || ctx.state !== 'running' || !on) return;
+      const t = ctx.currentTime;
+      const when = t + 0.05;
+      const old = cur;
+      const off = held && held.name === old.name ? wrap(old, held.pos) : where(old, when);
+      cur = begin(old, when, off);
+      held = null;
+      const og = old.gain.gain;
+      og.cancelScheduledValues(t);
+      og.setValueAtTime(og.value, t);
+      og.setValueAtTime(og.value, when);
+      og.linearRampToValueAtTime(0, when + fade);
+      end(old, when + fade + 0.05);
+      aim = target();
+      cur.gain.gain.setValueAtTime(0, when);
+      cur.gain.gain.linearRampToValueAtTime(aim, when + fade);
+    }
+    function hold() {
+      if (!cur || !ctx || held) return;
+      held = { name: cur.name, pos: where(cur, ctx.currentTime), played: played + Math.max(0, ctx.currentTime - since) };
+      heldAt = performance.now();
+      // Silent until it is carried on, so it can never come back loud from a place it lost.
+      cur.gain.gain.cancelScheduledValues(ctx.currentTime);
+      cur.gain.gain.setValueAtTime(0, ctx.currentTime);
+    }
+    // The phone stopped or restarted the sound engine (an iPhone does when the screen locks).
+    function changed(was, now) {
+      if (now !== 'running') { if (on) hold(); return; }
+      if (!cur || !on || (!held && ctx.currentTime - cur.t0 < 0.5)) return; // a track that has just begun lost nothing
+      const quick = !held || performance.now() - heldAt < 1000;
+      if (held) { played = held.played; since = ctx.currentTime; }
+      seat(quick ? SEAT : 1.5);
+    }
+    // The page was hidden or shown: carry the music on from its own count of where it is, then
+    // again a little later, in case the phone restarted its source just after.
+    function moved() {
+      if (!on || !cur) return;
+      for (const ms of [0, 1000, 3000]) setTimeout(() => { if (ctx && ctx.state === 'running') seat(SEAT); }, ms);
+    }
+    document.addEventListener('visibilitychange', moved);
+    window.addEventListener('pagehide', moved);
+    window.addEventListener('pageshow', moved);
+    document.addEventListener('freeze', moved);
+    document.addEventListener('resume', moved);
+    // A sound engine that will not start again is replaced; the music carries on from where it was held.
+    async function renew() {
+      if (!on || !cur || !ctx || ctx.state === 'running') return;
+      hold();
+      const h = held;
+      try { ctx.close(); } catch (e) { /* closed */ }
+      ctx = null;
+      cur = null;
+      buffers.clear();
+      if (!context()) return;
+      try {
+        const j = await index();
+        if (!j || !j.loops[h.name] || !on || cur) return;
+        const buf = await load(h.name, j.v && j.v[h.name]);
+        if (!on || cur || !ctx) return;
+        const [pad, loop] = j.loops[h.name];
+        cur = begin({ name: h.name, buf, pad, loop }, ctx.currentTime, h.pos);
+        held = null;
+        played = h.played;
+        since = ctx.currentTime;
+        aim = target();
+        ramp(cur.gain, aim, 1.5);
+        if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      } catch (e) { /* no music this time; the voice is not affected */ }
     }
     function unlock() {
       if (!available() || !context()) return;
@@ -2580,25 +2677,36 @@
       if (!context()) return;
       if (ctx.state !== 'running') ctx.resume().catch(() => {});
       if (!cur) { next(1.5); return; }
-      if (gap && !wasGap && ctx.currentTime - since >= MIN_PLAY) { next(3); return; }
+      if (ctx.state !== 'running') return; // carried on from its place once the sound engine runs
+      if (gap && !wasGap && played + ctx.currentTime - since >= MIN_PLAY) { next(3); return; }
       const t = target();
       if (t !== aim) { aim = t; ramp(cur.gain, t, gap !== wasGap ? 1.5 : 0.8); }
     }
     function level() {
-      if (!cur || !on) return;
+      if (!cur || !on || held) return;
       aim = target();
       ramp(cur.gain, aim, 0.15);
     }
     function rest() {
       on = false;
-      if (cur) { fadeOut(cur, 1); cur = null; }
+      if (cur && ctx) fadeOut(cur, 1);
+      cur = null;
+      held = null;
       aim = -1;
       follow(false, false);
     }
+    // Back in the app: start the sound engine again; if it will not start, replace it.
     function wake() {
-      if (on && ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (!on || !ctx || ctx.state === 'running') return;
+      ctx.resume().catch(() => {});
+      clearTimeout(stuck);
+      stuck = setTimeout(renew, 2000);
     }
-    return { available, unlock, follow, level, rest, wake, prime: index };
+    const probe = () => ({
+      state: ctx ? ctx.state : 'none', time: ctx ? ctx.currentTime : 0,
+      track: cur ? cur.name : '', pos: cur && ctx ? where(cur, ctx.currentTime) : -1, held,
+    });
+    return { available, unlock, follow, level, rest, wake, prime: index, probe };
   })();
 
   // The engine the player uses: the recorded voice when this chapter has a recording of the
