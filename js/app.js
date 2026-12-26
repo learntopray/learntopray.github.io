@@ -2484,6 +2484,7 @@
     let loading = '';
     let sleepy = 0;
     let stuck = 0;
+    let retry = 0;
     const buffers = new Map(); // file name -> Promise of its decoded audio (at most two kept)
     function context() {
       if (ctx || !AC) return ctx;
@@ -2615,8 +2616,17 @@
       cur.gain.gain.setValueAtTime(0, ctx.currentTime);
     }
     // The phone stopped or restarted the sound engine (an iPhone does when the screen locks).
+    // An iPhone stops the sound engine as the screen locks, and lets it run again at once, while
+    // the screen is locked: ask straight away, then every half second, until it runs.
+    function again() {
+      clearTimeout(retry);
+      if (!on || !ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+      ctx.resume().catch(() => {});
+      retry = setTimeout(again, 500);
+    }
     function changed(was, now) {
-      if (now !== 'running') { if (on) hold(); return; }
+      if (now !== 'running') { if (on) { hold(); again(); } return; }
+      clearTimeout(retry);
       if (!cur || !on || (!held && ctx.currentTime - cur.t0 < 0.5)) return; // a track that has just begun lost nothing
       const quick = !held || performance.now() - heldAt < 1000;
       if (held) { played = held.played; since = ctx.currentTime; }
