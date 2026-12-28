@@ -40,7 +40,7 @@
  "main_text_only": "Footnotes, headings, margin dates, Charles's editorial marks and notes, and the parallel Greek renderings in 1 Enoch are left out. Words Charles printed in brackets are kept without the brackets. Names use plain spellings (accents and long marks removed).",
  "outputs_sha256": {
   "ENO.json": "a434d84906688d66c753dec4dcd32906cf98d269acc2f081d3cf82596f026085",
-  "JUB.json": "f1ea165851b08637a396836e8606253906848fffbb8059482eb520d635e274ec",
+  "JUB.json": "cde9f910685b54342f54fc0c6170f90055945cb3e135266de1b0eb3cd97ef045",
   "2BA.json": "bba8d6abedb2dd3c09f5cf6732890d8aca85c2f6084ead4f5c6ecfe4dee15aab"
  },
  "stats": {
@@ -52,7 +52,7 @@
   "JUB": {
    "chapters": 50,
    "verses": 1307,
-   "words": 51211
+   "words": 51213
   },
   "2BA": {
    "chapters": 87,

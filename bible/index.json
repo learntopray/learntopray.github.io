@@ -3,7 +3,7 @@
  "abbreviation": "WEB",
  "license": "Public Domain",
  "source": "https://eBible.org/Scriptures/eng-web_usfm.zip",
- "version": "ef2722b34a",
+ "version": "ef036cedd3",
  "books": [
   {
    "code": "GEN",
@@ -749,9 +749,9 @@
    "name": "Jubilees",
    "shelf": "ow",
    "chapters": 50,
-   "size": 274903,
-   "download": 80727,
-   "sha256": "a0f0d66a6c01dfb1"
+   "size": 274900,
+   "download": 80710,
+   "sha256": "ccc0042d847d4a4e"
   },
   {
    "code": "2BA",
