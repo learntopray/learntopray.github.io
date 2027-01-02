@@ -7,7 +7,9 @@ with today's file from eBible.org instead, to see whether the WEB has been revis
 1. Bundled Scripture equals a fresh extraction from the source.
 2. Every verse reference in every language file exists in its Scripture file.
 3. The service worker lists exactly the files that are shipped, except the books of
-   the Bible, which the app keeps on the device when they are opened.
+   the Bible, which the app keeps on the device when they are opened, and the large
+   install icon (INSTALL_ONLY), which only the browser fetches, when the app is installed.
+   It must still be listed in the manifest.
 4. The core app (everything except the books of the Bible) stays small: less than 100 KB
    compressed, which is about what a visit downloads, since the site is served compressed.
    Each file is measured with gzip at level 9, so the figure is approximate: the server's
@@ -39,6 +41,8 @@ with today's file from eBible.org instead, to see whether the WEB has been revis
 16. The Other ancient writings shelf holds exactly 1 Enoch, Jubilees and 2 Baruch, built from the
     pinned files in sources/writings (build_bible.py checks their SHA-256 against the manifest),
     and the app credits R. H. Charles, not the WEB, for them.
+17. Exactly four links leave the app, all to GitHub, and About names each one. The About credits,
+    licence and notes match their approved text word for word (a pinned checksum).
 """
 import gzip
 import json
@@ -50,6 +54,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHIPPED_DIRS = ["css", "js", "lang", "scripture", "icons", "bible", "tsk"]
 SHIPPED_FILES = ["index.html", "manifest.webmanifest", "sw.js"]
+INSTALL_ONLY = ["icons/icon-512.png"]  # served and in the manifest, not kept for offline use
 BUDGET = 100 * 1024  # compressed (gzip level 9, per file). Was a raw limit: 100 KB (Phase 1, Bible study), 160 KB (My study), 200 KB (Listen), 260 KB (background music), 280 KB
 problems = []
 SHOW_QUOTES = "--quotes" in sys.argv
@@ -193,7 +198,15 @@ for lang_file in sorted((ROOT / "lang").glob("*.json")):
 # 3 and 4
 shipped = [ROOT / f for f in SHIPPED_FILES] + [p for d in SHIPPED_DIRS for p in (ROOT / d).rglob("*") if p.is_file()]
 is_book = lambda p: p.parent.name in ("bible", "tsk") and p.name != "index.json"
-core = [p for p in shipped if not is_book(p)]
+install_only = [ROOT / f for f in INSTALL_ONLY]
+core = [p for p in shipped if not is_book(p) and p not in install_only]
+manifest_icons = {i["src"] for i in json.loads((ROOT / "manifest.webmanifest").read_text(encoding="utf-8"))["icons"]}
+for f in INSTALL_ONLY:
+    if not (ROOT / f).is_file() or f not in manifest_icons:
+        problems.append(f"{f} must exist and be listed in manifest.webmanifest")
+for f in manifest_icons:
+    if not (ROOT / f).is_file():
+        problems.append(f"manifest icon missing: {f}")
 books = [p for p in shipped if is_book(p)]
 names = {p.relative_to(ROOT).as_posix() for p in core}
 sw = (ROOT / "sw.js").read_text(encoding="utf-8")
@@ -281,13 +294,15 @@ made = app_js.count("new SpeechSynthesisUtterance(")
 if made == 0 or made != len(re.findall(r"new SpeechSynthesisUtterance\([^;]*\);\n\s*u\.voice = voice;", app_js)):
     problems.append("Listen: every utterance must be given its voice (u.voice = voice) on the next line")
 
-# 15
+# 15: About's closed "More detail" lists what Listen keeps and says it never uses online voices;
+# its closed "Texts, licences and credits" counts Listen's words among the ones that are ours
 about = L_en["about"]
-if "chapter announcements in Listen" not in " ".join(about["sources"]):
+more = " ".join(about["more"])
+notes = " ".join(about["notes"])
+if "chapter announcements in Listen" not in notes or "The app adds no teaching of its own." not in notes:
     problems.append("About: the words that are ours must include Listen")
-privacy = " ".join(about["privacy"])
-if "where listening stopped" not in privacy or "Keep screen on setting for Listen" not in privacy or "never uses online voices" not in privacy:
-    problems.append("About: the privacy section must list what Listen keeps and say it never uses online voices")
+if "where listening stopped" not in more or "Keep screen on setting for Listen" not in more or "never uses online voices" not in more:
+    problems.append("About: More detail must list what Listen keeps and say it never uses online voices")
 
 # 16
 ow = [b["code"] for b in json.loads((ROOT / "bible" / "index.json").read_text(encoding="utf-8"))["books"] if b["shelf"] == "ow"]
@@ -296,10 +311,39 @@ if ow != ["ENO", "JUB", "2BA"]:
 manifest = json.loads((ROOT / "sources" / "writings" / "MANIFEST.json").read_text(encoding="utf-8"))
 if sorted(manifest["outputs_sha256"]) != sorted(f"{c}.json" for c in ow) and sorted(manifest["outputs_sha256"]) != sorted(ow):
     problems.append("sources/writings/MANIFEST.json must record every Other ancient writings file")
-if "Charles" not in L_en["app"]["owCredit"] or L_en["bible"]["owCite"] != "Charles" or "R. H. Charles" not in " ".join(about["sources"]):
+if "Charles" not in L_en["app"]["owCredit"] or L_en["bible"]["owCite"] != "Charles" or "R. H. Charles" not in " ".join(about["sources"]) or "R. H. Charles" not in about["license"] or "creditsHeading" not in about:
     problems.append("Other ancient writings must be credited to R. H. Charles in the app and on the About page")
 if "citeOf(note.code)" not in app_js or "L.app.owCredit" not in app_js:
     problems.append("app.js must cite Charles, not the WEB, for Other ancient writings")
+
+# 17: exactly four links leave the app, all to GitHub: Report a problem with this app and Source code
+# (footer), Report a problem with this recording (Listen's Settings), RWCS on GitHub (About). The only
+# outside addresses anywhere are the two in lang/en.json; the issue links are built from Source code's.
+import hashlib
+outside = {}
+for p in [ROOT / "index.html", ROOT / "manifest.webmanifest", ROOT / "sw.js", *sorted((ROOT / "js").glob("*.js")), *sorted((ROOT / "lang").glob("*.json")), ROOT / "css" / "app.css"]:
+    for u in re.findall(r"https?://[^\s\"'<>)]+", p.read_text(encoding="utf-8")):
+        outside.setdefault(u, set()).add(p.name)
+want = {about["sourceCodeUrl"], about["madeLinkUrl"]}
+if set(outside) != want or not all(u.startswith("https://github.com/") for u in want):
+    problems.append(f"outside addresses must be only {sorted(want)}, all on github.com: found {sorted(outside)}")
+if outside.get(about["sourceCodeUrl"]) != {"en.json"} or "Object.assign(document.getElementById('source-link')" not in app_js:
+    problems.append("Source code must come from lang/en.json and be the footer link")
+if app_js.count("target: '_blank'") != 1 or "id=\"report-link\" target=\"_blank\"" not in (ROOT / "index.html").read_text(encoding="utf-8"):
+    problems.append("only the two report links open a new tab")
+privacy_line = about["privacy"][-1]
+for label in (L_en["app"]["reportApp"], about["sourceCodeLabel"], L_en["listen"]["report"], about["madeLinkLabel"]):
+    if f'"{label}"' not in privacy_line:
+        problems.append(f"About privacy must name the GitHub link \"{label}\"")
+if not privacy_line.startswith("Four links open GitHub"):
+    problems.append("About privacy must say how many links open GitHub")
+# The credits, the licence and the notes that go with them stay word for word (approved 2026-12-31).
+CREDITS_SHA256 = "b7660473e0e39c66d5a1602abde7daec3c72b4e96e1c959cf8ff28f9c3a87239"
+if hashlib.sha256(json.dumps([about["sources"], about["license"], about["notes"]], ensure_ascii=False).encode()).hexdigest() != CREDITS_SHA256:
+    problems.append("About: the credits, licence or notes changed; they must stay word for word")
+body = L_en["app"]["reportAppBody"]
+if any(k in body for k in ("{", "chapter", "verse")) or "public" not in body:
+    problems.append("Report a problem with this app: a fixed template with no place in it, saying the report is public")
 
 print("FAILED:\n- " + "\n- ".join(problems) if problems else "ALL CHECKS PASSED")
 sys.exit(1 if problems else 0)

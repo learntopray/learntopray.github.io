@@ -211,8 +211,9 @@
         render(true);
       },
     }, L.draft.erase);
-    const section = h('section', { class: 'draft', 'aria-labelledby': 'draft-heading' },
-      h('h2', { id: 'draft-heading' }, L.draft.heading),
+    // Closed unless the draft is being kept or there is news about it.
+    const section = h('details', { class: 'draft', open: keep || !!flash },
+      h('summary', null, L.draft.heading),
       h('label', { class: 'check', for: 'keep' }, box, h('span', null, L.draft.toggle)),
       h('p', { class: 'hint', id: 'keep-hint' }, L.draft.explain),
       erase,
@@ -237,23 +238,51 @@
     return h('a', { class: 'btn primary grow', href, onclick: fixDay }, label);
   }
 
+  // Two saved places, side by side at the top of every page except a chapter, Share Jesus and
+  // praying aloud (see render); nothing on a first visit. "Continue: John 3" opens the chapter
+  // opened last. "Listen: John 3:16" opens the chapter where listening stopped and reads on from
+  // that verse (only when this device can listen).
+  function continueBar() {
+    const [code, c] = (store.get(PLACE_KEY) || '').split('/');
+    const info = code && IDX && bookInfo(code);
+    const ch = parseInt(c, 10);
+    const heard = IDX && engine.available() && listenPlace();
+    if (!(info && ch >= 1 && ch <= info.chapters) && !heard) return null;
+    const bar = h('div', { class: 'continue-bar' },
+      info && ch >= 1 && ch <= info.chapters && h('a', { class: 'btn continue', href: '#/bible/' + code + '/' + ch }, fill(B().continue, { ref: chapterTitle(info, ch) })));
+    if (heard) {
+      engine.ready().then((voices) => {
+        if (!voices.length && !engine.recorded()) return;
+        bar.append(h('button', {
+          type: 'button', class: 'btn continue',
+          onclick: () => {
+            engine.unlock();
+            location.hash = '#/bible/' + heard.code + '/' + heard.ch;
+            startListening(heard.code, heard.ch, heard.v);
+          },
+        }, fill(LN().listenAt, { ref: heard.ref })));
+      });
+    }
+    return bar;
+  }
+
+  // The start screen: a quiet room. The name once, Luke 11:1 and Matthew 6:6 with no box,
+  // "Pray by myself" first. Someone returning has one Continue button at the top.
   function welcomeView() {
     const w = L.welcome;
-    // Someone who has been reading carries on with one tap.
-    const [pCode, pCh] = (store.get(PLACE_KEY) || '').split('/');
-    const placeBook = pCode && IDX && bookInfo(pCode);
+    const saved = STUDY.bookmarks.length + STUDY.notes.length;
     return {
       nodes: [
-        placeBook && h('p', { class: 'continue-top' }, h('a', { class: 'btn', href: '#/bible/' + pCode + '/' + pCh },
-          fill(B().continue, { ref: chapterTitle(placeBook, pCh) }))),
         h('h1', null, w.heading),
-        w.verses.map((r) => passage([r])),
-        paragraphs(w.body),
-        h('h2', null, w.choose),
+        h('div', { class: 'room' }, w.verses.map((r) => passage([r], 'home-q'))),
+        h('h2', { class: 'visually-hidden' }, w.choose),
         h('div', { class: 'choices' },
           choice('#/guide', w.byMyself, w.byMyselfHint, 'primary', fixDay),
-          choice('#/share', L.share.name, w.shareHint, '')),
-        h('p', null, h('a', { href: '#/why' }, w.whyLink)),
+          choice('#/share', L.share.name, w.shareHint, 'soft')),
+        paragraphs(w.body).map((p) => (p.className = 'lead', p)),
+        h('p', { class: 'home-more' }, h('a', { href: '#/bible' }, w.readBible),
+          saved > 0 && h('a', { href: '#/study' }, fill(w.myStudy, { n: saved }))),
+        h('p', { class: 'home-more' }, h('a', { href: '#/why' }, w.whyLink)),
         draftSection(),
       ],
     };
@@ -634,22 +663,24 @@
     };
   }
 
+  // About: what the app is for, what you can do and where, the privacy summary, who made it,
+  // then two closed sections: More detail, and the texts, licences and credits (word for word).
   function aboutView() {
     const a = L.about;
+    const list = (items) => h('ul', { class: 'about-list' }, items.map((t) => h('li', null, t)));
+    const link = (href, label, blank) => h('a', { href, rel: 'noopener noreferrer', target: blank ? '_blank' : null }, label);
     return {
       title: a.heading,
       nodes: [
         h('h1', null, a.heading),
         h('h2', null, a.whoHeading), paragraphs(a.who),
-        h('h2', null, a.howHeading), paragraphs(a.how),
-        h('h2', { id: 'install' }, a.installHeading), paragraphs(a.install),
-        h('h2', { id: 'listen' }, a.listenHeading), paragraphs(a.listen),
-        h('p', null, h('a', { href: reportUrl(listenPlace()), target: '_blank', rel: 'noopener noreferrer' }, L.listen.report), a.reportNote),
-        h('h2', null, a.privacyHeading), paragraphs(a.privacy),
-        h('h2', null, a.sourcesHeading), paragraphs(a.sources),
-        h('h2', null, a.doxologyHeading), h('p', null, a.doxology),
-        h('h2', null, a.licenseHeading), h('p', null, a.license),
-        a.sourceCodeUrl && h('p', null, h('a', { href: a.sourceCodeUrl, rel: 'noopener noreferrer' }, a.sourceCodeLabel)),
+        h('h2', null, a.howHeading), list(a.how),
+        h('h2', null, a.privacyHeading), list(a.privacy),
+        h('h2', null, a.madeHeading), h('p', null, a.made), h('p', null, link(a.madeLinkUrl, a.madeLinkLabel)),
+        h('details', { class: 'more', id: 'more' }, h('summary', null, a.moreHeading), paragraphs(a.more)),
+        h('details', { class: 'more', id: 'credits' }, h('summary', null, a.creditsHeading),
+          paragraphs(a.sources), h('p', null, a.license), paragraphs(a.notes),
+          h('p', null, a.reportNote)),
         h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/' }, L.nav.back)),
       ],
     };
@@ -855,19 +886,18 @@
   }
 
   function bibleHomeView() {
-    const place = store.get(PLACE_KEY);
-    const [pCode, pCh] = (place || '').split('/');
-    const placeBook = pCode && bookInfo(pCode);
     const goInput = h('input', { type: 'text', id: 'bible-go', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'bible-go-hint', enterkeyhint: 'go' });
     const goStatus = h('p', { class: 'status', role: 'status' });
     return {
       title: B().heading,
       nodes: [
         h('h1', null, B().heading),
-        h('div', { class: 'actions' },
-          placeBook && h('a', { class: 'btn primary', href: '#/bible/' + pCode + '/' + pCh },
-            fill(B().continue, { ref: chapterTitle(placeBook, pCh) })),
-          h('a', { class: 'btn', href: '#/study' }, T().myStudy), listenContinue()),
+        h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/study' }, T().myStudy)),
+        h('p', { class: 'hint' }, B().canonLine),
+        h('nav', { class: 'shelf-jump', 'aria-label': B().shelvesLabel }, SHELF_KEYS.map((k) => h('button', {
+          type: 'button', class: 'xref-link',
+          onclick: () => { const to = document.getElementById('shelf-' + k); to.tabIndex = -1; to.scrollIntoView(); to.focus({ preventScroll: true }); },
+        }, B().shelves[k]))),
         h('form', {
           class: 'bible-form',
           onsubmit: (e) => {
@@ -983,6 +1013,22 @@
     return wrap;
   }
 
+  // "Saved on this device" and "Tap a verse number", in one line. Once closed, what it said
+  // stays closed on this device.
+  function tipLine(saved, tip) {
+    if (!saved && !tip) return null;
+    return h('p', { class: 'tip dismissible' }, h('span', null, [saved && '✓ ' + B().saved, tip && T().tip].filter(Boolean).join(' ')),
+      h('button', {
+        type: 'button', class: 'dismiss', 'aria-label': B().close,
+        onclick: (e) => {
+          if (saved) store.set(HIDE_SAVED_KEY, '1');
+          if (tip) store.set(HIDE_TIP_KEY, '1');
+          e.currentTarget.parentElement.remove();
+          main.querySelector('h1').focus();
+        },
+      }, '×'));
+  }
+
   function chapterView(info, ch, verse) {
     const ready = BOOKS.get(info.code);
     const build = (book) => {
@@ -1010,17 +1056,7 @@
           h('p', { class: 'shelf' }, B().shelves[info.shelf]),
           h('h1', null, chapterTitle(info, ch)),
           listenSlot(info, ch),
-          // Once closed, the line stays closed on this device. "Not on this device yet" always shows.
-          book.saved && store.get(HIDE_SAVED_KEY) !== '1' && h('p', { class: 'saved-line dismissible' }, B().saved,
-            h('button', {
-              type: 'button', class: 'dismiss', 'aria-label': B().close,
-              onclick: (e) => { store.set(HIDE_SAVED_KEY, '1'); e.currentTarget.parentElement.remove(); main.querySelector('h1').focus(); },
-            }, '×')),
-          store.get(HIDE_TIP_KEY) !== '1' && h('p', { class: 'tip dismissible' }, T().tip,
-            h('button', {
-              type: 'button', class: 'dismiss', 'aria-label': B().close,
-              onclick: (e) => { store.set(HIDE_TIP_KEY, '1'); e.currentTarget.parentElement.remove(); main.querySelector('h1').focus(); },
-            }, '×')),
+          tipLine(book.saved && store.get(HIDE_SAVED_KEY) !== '1', store.get(HIDE_TIP_KEY) !== '1'),
           chapterText(book, chapter),
           h('div', { class: 'actions' },
             h('a', { class: 'btn', href: '#/bible' }, B().books),
@@ -1412,14 +1448,17 @@
     return out;
   }
 
-  // Bookmarks and notes drawn into a chapter: tint, a hidden "Bookmarked: …" for screen readers,
+  // Bookmarks and notes drawn into a chapter: tint, the bookmark's name,
   // and a small button after a verse that has a note.
   function markChapter(wrap, code, ch) {
     const spans = (v) => [...wrap.querySelectorAll('.vt[data-v="' + v + '"]')];
     for (const b of STUDY.bookmarks.filter((x) => x.code === code && x.ch === ch)) {
       for (let v = b.v1; v <= (b.v2 || b.v1); v++) spans(v).forEach((s) => s.classList.add('mark', 'mark-' + b.color));
       const first = spans(b.v1)[0];
-      if (first) first.prepend(h('span', { class: 'visually-hidden' }, fill(T().bookmarked, { name: colorName(b.color) }) + '. '));
+      // Screen readers hear "Bookmarked: name."; the name is also shown, so colour is not the only sign.
+      const [before, after] = T().bookmarked.split('{name}');
+      if (first) first.prepend(h('span', { class: 'mark-name' }, h('span', { class: 'visually-hidden' }, before),
+        h('span', { class: 'dot dot-' + b.color, 'aria-hidden': 'true' }), colorName(b.color), h('span', { class: 'visually-hidden' }, after + '. ')));
     }
     for (const n of STUDY.notes.filter((x) => x.code === code && x.ch === ch)) {
       const last = spans(n.v2 || n.v1).pop();
@@ -1629,15 +1668,42 @@
     render(false);
   }
 
+  // The first words of a bookmarked verse, only from a book already on this device: My study
+  // never downloads anything. A book not here says "Open to read".
+  const KEPT_VERSES = new Map();
+  function keptVerses(code) {
+    if (BOOKS.has(code)) return Promise.resolve(versesOf(BOOKS.get(code)));
+    if (!KEPT_VERSES.has(code)) {
+      KEPT_VERSES.set(code, keptHere('bible/' + code + '.json').then((r) => (r ? r.json().then(versesOf) : null)).catch(() => null));
+    }
+    return KEPT_VERSES.get(code);
+  }
+  function excerpt(b) {
+    const box = h('span', { class: 'excerpt' });
+    keptVerses(b.code).then((verses) => {
+      const x = verses && verses.find((t) => t.ch === b.ch && parseInt(String(t.v), 10) === b.v1);
+      const words = x ? x.text.split(' ') : [];
+      if (!words.join('')) { box.className = 'excerpt cue'; box.textContent = T().openToRead; return; }
+      box.textContent = words.length > 12 ? words.slice(0, 12).join(' ') + '…' : x.text;
+    });
+    return box;
+  }
+  // "22 November 2026"
+  const longDate = (d) => d.getDate() + ' ' + d.toLocaleDateString(L.meta.lang, { month: 'long' }) + ' ' + d.getFullYear();
+
   function myStudyView() {
     const status = h('p', { class: 'status', role: 'status' }, flash);
     flash = '';
     const search = h('input', { type: 'search', id: 'notes-q', autocomplete: 'off', spellcheck: 'false' });
     const notes = [...STUDY.notes].sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
     const items = notes.map((n) => {
+      const line = (n.text || '').trim().split('\n')[0].replace(/\[\[([^\]\n]+)\]\]/g, '$1').trim();
+      const when = n.updated && !isNaN(new Date(n.updated)) ? longDate(new Date(n.updated)) : '';
+      const meta = [when, line && line !== noteName(n) && (line.length > 80 ? line.slice(0, 80) + '…' : line)].filter(Boolean).join(' · ');
       const li = h('li', null, h('a', { href: '#/study/note/' + n.id }, noteName(n)),
         n.code && h('span', { class: 'muted' }, ' · ' + rangeLabel(n)),
-        n.copy && h('span', { class: 'badge' }, T().olderCopy));
+        n.copy && h('span', { class: 'badge' }, T().olderCopy),
+        meta && h('span', { class: 'note-meta' }, meta));
       li.dataset.text = ((n.title || '') + ' ' + (n.text || '')).toLowerCase();
       return li;
     });
@@ -1649,8 +1715,6 @@
     const fileInput = h('input', { type: 'file', accept: '.json,application/json', class: 'offscreen', 'aria-hidden': 'true', tabindex: '-1' });
     const backupStatus = h('p', { class: 'status', role: 'status' });
     fileInput.addEventListener('change', () => { if (fileInput.files[0]) openBackup(fileInput.files[0], backupStatus); fileInput.value = ''; });
-    // "22 November 2026"
-    const longDate = (d) => d.getDate() + ' ' + d.toLocaleDateString(L.meta.lang, { month: 'long' }) + ' ' + d.getFullYear();
     const last = STUDY.lastBackup ? longDate(new Date(STUDY.lastBackup)) : T().never;
     const marks = COLORS.map((c) => [c, STUDY.bookmarks.filter((b) => b.color === c).sort(byOrder)]).filter(([, list]) => list.length);
     return {
@@ -1663,7 +1727,7 @@
         h('h2', null, T().bookmarks),
         marks.length ? marks.map(([c, list]) => h('div', { class: 'group' },
           h('p', { class: 'gl' }, h('span', { class: 'dot dot-' + c, 'aria-hidden': 'true' }), colorName(c)),
-          h('ul', null, list.map((b) => h('li', null, h('a', { href: rangeHref(b) }, rangeLabel(b)))))))
+          h('ul', null, list.map((b) => h('li', null, h('a', { href: rangeHref(b) }, rangeLabel(b)), excerpt(b))))))
           : h('p', { class: 'muted' }, T().noBookmarks),
         h('details', { class: 'names-form' }, h('summary', null, T().nameColors),
           h('div', { class: 'name-grid' }, COLORS.map((c, i) => h('div', { class: 'name-row' }, h('span', { class: 'dot dot-' + c, 'aria-hidden': 'true' }), names[i]))),
@@ -1715,8 +1779,9 @@
 
   // The files the service worker stores on the first visit: the whole of Pray by myself and
   // Share Jesus. Must equal FILES in sw.js (tools/verify.py checks this).
-  const APP_FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'lang/en.json', 'scripture/en-web.json',
-    'bible/index.json', 'tsk/index.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
+  const APP_FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/theme.js', 'lang/en.json', 'scripture/en-web.json',
+    'bible/index.json', 'tsk/index.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
+    'icons/favicon-16.png', 'icons/favicon-32.png'];
   const O = () => L.offline;
   const offlineSizes = () => ({
     download: mb(IDX.books.reduce((n, b) => n + b.download, 0) + (TSKI ? TSKI.books.reduce((n, b) => n + b.download, 0) : 0)),
@@ -1937,7 +2002,11 @@
     else if (name === 'bible') view = bibleView(arg, arg2, arg3);
     else if (name === 'study') view = studyView(arg, arg2, arg3, arg4, arg5);
     else if (name === 'offline') view = offlineView();
+    const home = !view;
     if (!view) view = welcomeView();
+    // Continue at the top of the page: not on a chapter (it points there), in Share Jesus, or while praying aloud.
+    const chapter = name === 'bible' && arg !== 'search' && IDX && bookInfo(arg) && parseInt(arg2, 10) >= 1 && parseInt(arg2, 10) <= bookInfo(arg).chapters;
+    withContinue = !chapter && !['share', 'pray', 'aloud'].includes(name);
 
     // The translation credit at the foot of the page: Charles on the Other ancient writings shelf.
     const ow = name === 'bible' && arg && bookInfo(arg) && bookInfo(arg).shelf === 'ow';
@@ -1945,6 +2014,13 @@
     // Share Jesus is held between two people, so its text is larger.
     document.body.classList.toggle('together', name === 'share');
     document.body.classList.toggle('reading', name === 'bible' || name === 'study');
+    document.body.classList.toggle('home', home);
+    // The header link for this screen is marked. Use offline has none; every other screen is Pray's.
+    const here = ['bible', 'study', 'about', 'offline'].includes(name) ? name : 'pray';
+    for (const k of ['pray', 'bible', 'study', 'about']) {
+      const a = document.getElementById(k + '-link');
+      if (k === here) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
     // A book that is not open yet: show "Opening…" until it is ready.
     if (typeof view.then === 'function') {
       show(view.loading, moveFocus);
@@ -1954,8 +2030,9 @@
     show(view, moveFocus);
   }
 
+  let withContinue = false;
   function show(view, moveFocus) {
-    main.replaceChildren(...[view.nodes].flat(Infinity).filter(Boolean));
+    main.replaceChildren(...[withContinue && continueBar(), view.nodes].flat(Infinity).filter(Boolean));
     document.title = view.title ? view.title + ' | ' + L.app.name : L.app.name;
     const target = view.verse && document.getElementById('v' + view.verse);
     if (moveFocus) {
@@ -2801,6 +2878,9 @@
 
   function saveListen() { store.set(LISTEN_KEY, JSON.stringify(LS)); }
 
+  function setListenPlace(place) {
+    store.set(LISTEN_PLACE_KEY, place);
+  }
   function listenPlace() {
     const [code, ch, v] = (store.get(LISTEN_PLACE_KEY) || '').split('/');
     const info = code && bookInfo(code);
@@ -2915,8 +2995,8 @@
   }
 
   // "Report a problem with this recording": a new GitHub issue on the app's own repository,
-  // filled in with the chapter and verse only (blank when there is no place). On the About page,
-  // and in the player's Settings while the recorded voice is reading.
+  // filled in with the chapter and verse only, in the player's Settings while the recorded voice
+  // is reading. "Report a problem with this app" (footer): the same, with a fixed template only.
   // The repository is the one this copy of the app is published from (owner.github.io/repo/ or
   // owner.github.io), on the same code host as the About page's Source code link.
   function issuesUrl() {
@@ -2927,7 +3007,7 @@
   }
   function reportUrl(place) {
     const url = issuesUrl() + '/issues/new';
-    if (!place) return url;
+    if (!place) return url + '?body=' + encodeURIComponent(L.app.reportAppBody);
     const chapter = chapterTitle(bookInfo(place.code), place.ch);
     const verse = place.v > 0 ? String(place.v) : LN().reportStart;
     const title = fill(LN().reportTitle, { ref: chapter + (place.v > 0 ? ':' + place.v : '') });
@@ -2968,8 +3048,8 @@
     P.gap = false;
     if (item.narr) {
       const next = P.list.find((x) => !x.narr);
-      if (next) store.set(LISTEN_PLACE_KEY, P.code + '/' + P.ch + '/' + next.v);
-    } else store.set(LISTEN_PLACE_KEY, P.code + '/' + P.ch + '/' + item.v);
+      if (next) setListenPlace(P.code + '/' + P.ch + '/' + next.v);
+    } else setListenPlace(P.code + '/' + P.ch + '/' + item.v);
     // Fetch the next book, and the next chapter's recording, while the end of this one is read.
     const info = bookInfo(P.code);
     if (k >= P.list.length - 3) {
@@ -3038,7 +3118,7 @@
     let book;
     try { book = await getBook(nb.info.code); } catch (e) {
       P.busy = false;
-      store.set(LISTEN_PLACE_KEY, nb.info.code + '/' + nb.ch + '/1');
+      setListenPlace(nb.info.code + '/' + nb.ch + '/1');
       stopWith(fill(LN().notHere, { book: nb.info.name }));
       return;
     }
@@ -3112,7 +3192,7 @@
     while (k >= 0 && k < P.list.length && P.list[k].narr) k += d;
     if (k >= 0 && k < P.list.length) {
       P.i = k;
-      store.set(LISTEN_PLACE_KEY, P.code + '/' + P.ch + '/' + P.list[k].v);
+      setListenPlace(P.code + '/' + P.ch + '/' + P.list[k].v);
       if (P.playing) speakFrom(k); else paint();
       return;
     }
@@ -3130,7 +3210,7 @@
     let i = d > 0 ? 0 : P.list.length - 1;
     if (d > 0 && !playing) i = P.list.findIndex((x) => !x.narr);
     P.i = i;
-    if (!P.list[i].narr) store.set(LISTEN_PLACE_KEY, P.code + '/' + P.ch + '/' + P.list[i].v);
+    if (!P.list[i].narr) setListenPlace(P.code + '/' + P.ch + '/' + P.list[i].v);
     if (following) { quietRoute = true; location.hash = '#/bible/' + nb.info.code + '/' + nb.ch; }
     if (playing) speakFrom(i); else paint();
   }
@@ -3260,26 +3340,6 @@
     });
     return box;
   }
-  // "Continue from" on the Bible study home screen, after listening stopped.
-  function listenContinue() {
-    const box = h('span', { class: 'listen-continue' });
-    const place = listenPlace();
-    if (!place || !engine.available()) return box;
-    engine.ready().then((voices) => {
-      if (!voices.length && !engine.recorded()) return;
-      box.append(h('button', {
-        type: 'button', class: 'btn',
-        onclick: () => {
-          engine.unlock();
-          quietRoute = true;
-          location.hash = '#/bible/' + place.code + '/' + place.ch;
-          startListening(place.code, place.ch, place.v);
-        },
-      }, fill(LN().continueFrom, { ref: place.ref })));
-    });
-    return box;
-  }
-
   function initListen() {
     try { LS = Object.assign(LS, JSON.parse(store.get(LISTEN_KEY)) || {}); } catch (e) { /* defaults */ }
     if (!engine.available()) return;
@@ -3325,6 +3385,29 @@
     }, 2000);
   }
 
+  /* ---------- Display: theme and text size (applied early by js/theme.js) ---------- */
+
+  const DISPLAY_KEY = 'teach-us-to-pray-display'; // { theme: 'light' | 'dark', size: 'l' | 'xl' }; nothing kept for System and Standard
+  function displayChoice() {
+    const D = L.display;
+    let d = {};
+    try { d = JSON.parse(store.get(DISPLAY_KEY)) || {}; } catch (e) { /* defaults */ }
+    const root = document.documentElement;
+    const group = (key, legend, options) => h('fieldset', null, h('legend', null, legend), options.map(([value, label]) => h('label', null,
+      h('input', {
+        type: 'radio', name: 'display-' + key, value, checked: (d[key] || '') === value,
+        onchange: () => {
+          d[key] = value;
+          if (value) root.dataset[key] = value; else delete root.dataset[key];
+          const kept = Object.fromEntries(Object.entries(d).filter(([, v]) => v));
+          store.set(DISPLAY_KEY, Object.keys(kept).length ? JSON.stringify(kept) : null);
+        },
+      }), label)));
+    document.getElementById('display-slot').replaceChildren(h('details', { class: 'display' }, h('summary', null, D.heading),
+      group('theme', D.theme, [['', D.system], ['light', D.light], ['dark', D.dark]]),
+      group('size', D.size, [['', D.standard], ['l', D.large], ['xl', D.larger]])));
+  }
+
   async function start() {
     const wanted = (navigator.languages || [navigator.language || '']).map((l) => l.slice(0, 2).toLowerCase());
     const lang = wanted.find((l) => LANGS.includes(l)) || LANGS[0];
@@ -3338,10 +3421,15 @@
     document.documentElement.dir = L.meta.dir;
     document.querySelector('meta[name="description"]').content = L.app.description;
     document.getElementById('brand').textContent = L.app.name;
-    document.getElementById('about-link').textContent = L.nav.about;
+    document.getElementById('pray-link').textContent = L.nav.pray;
     document.getElementById('bible-link').textContent = L.nav.bible;
+    document.getElementById('study-link').textContent = L.nav.study;
+    document.getElementById('about-link').textContent = L.nav.about;
+    displayChoice();
     document.getElementById('credit').textContent = L.app.translationCredit;
     document.getElementById('offline-link').textContent = L.nav.offline;
+    Object.assign(document.getElementById('report-link'), { textContent: L.app.reportApp, href: reportUrl() });
+    Object.assign(document.getElementById('source-link'), { textContent: L.about.sourceCodeLabel, href: L.about.sourceCodeUrl });
     const skip = document.getElementById('skip');
     skip.textContent = L.app.skipToContent;
     skip.addEventListener('click', (e) => { e.preventDefault(); main.focus(); });
